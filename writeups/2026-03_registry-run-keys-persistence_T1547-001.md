@@ -1,212 +1,166 @@
-# Registry Run Key Persistence & Fileless PowerShell Evasion (T1547.001 / T1027)
+# Lab Entry: Persistence via Registry Run Keys (T1547.001) & Fileless Persistence via Obfuscated PowerShell (T1547.001 & T1027)
 
-**MITRE Tactic:** Persistence · Defense Evasion  
-**MITRE Techniques:** T1547.001 - Boot or Logon Autostart: Registry Run Keys · T1027 - Obfuscated Files or Information  
-**Platform:** Windows  
+**MITRE Technique:** T1547.001
 **Sigma Rules:**
 - [registry_run_key_persistence.yml](../rules/windows/persistence/registry_run_key_persistence.yml)
 - [fileless_persistence_encoded_powershell_run_key.yml](../rules/windows/persistence/fileless_persistence_encoded_powershell_run_key.yml)
 
-**Date:** 2026-03  
-**Status:** Lab Validated ✅  
+**Date:** 2026-03
+**Status:** Lab Validated ✅
 
 ---
 
-## Technique Overview
+## Executive Summary
 
-Adversaries modify the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-registry key to ensure their malicious payload executes automatically every
-time the compromised user logs in. This is one of the most common persistence
-mechanisms in the wild — simple, reliable, and deeply embedded in attacker
-playbooks from commodity malware to APT toolkits.
-
-This lab tested two variants:
-
-- **Case A (T1547.001):** Direct registry write via native CLI tools (reg.exe)
-  — straightforward persistence that generates noisy but detectable telemetry
-- **Case B (T1547.001 + T1027):** Fileless persistence using PowerShell to
-  inject a Base64-encoded payload directly into the Run key — bypasses
-  file-based AV while leaving a distinct behavioral signature in registry
-  telemetry
+- **Technique:** Boot or Logon Autostart Execution: Registry Run Keys
+- **MITRE ATT&CK:** T1547.001
+- **Hypothesis:** Adversaries will modify the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` registry key to establish persistence, ensuring their malicious payload executes automatically every time the compromised user logs in.
+- **Severity:** High (Allows attacker to survive system reboots and maintain a foothold).
 
 ---
 
-## Lab Setup
+## Test Case: Atomic Red Team Emulation
 
-- **Host:** Windows 10 VM (DESKTOP-GB0GAKK)
-- **User:** Simulated victim account
-- **Logging:** Sysmon (EventCode 12, 13, 14 — registry create/set/delete)
-- **Ingestion:** Splunk Universal Forwarder → Splunk (Ubuntu indexer)
-- **Simulation:** Atomic Red Team T1547.001
-
----
-
-## Initial Hunt Query
+- **Objective:** Simulate an attacker using native Windows tools (LotL) to inject a malicious executable path into the startup registry.
+- **Execution Command:** `Invoke-AtomicTest T1547.001 -TestNumbers 1`
+- **Telemetry Source:** Windows Sysmon (Event Codes 12, 13, 14)
+- **Initial Hunt Query (SPL):**
 
 index=* sourcetype="sysmon" (EventCode=12 OR EventCode=13 OR EventCode=14)
 "CurrentVersion\Run"
 | table _time, ComputerName, EventCode, TargetObject, Details, Image
 
-This returned 5 distinct logs — the foundation for the signal vs noise
-analysis below.
-
 ---
 
 ## Case A: Persistence via Registry Run Keys (T1547.001)
 
-### Telemetry Analysis — Signal vs. Noise
+### Telemetry Analysis: Signal vs. Noise
 
-The Run key is heavily utilized by the Windows OS for legitimate background
-tasks. Writing an alert for *any* change to the Run key floods the SOC with
-false positives from applications like Microsoft Edge, Teams, and Slack.
-High-fidelity detection requires isolating the attacker's write from OS noise.
+The initial hunt query returned 5 distinct logs. Because the `Run` key is heavily utilized by the Windows operating system for legitimate background tasks, alert fatigue is a major risk.
 
-**🔴 Log 1: The Culprit (Validated Attack)**
+Below is the chronological breakdown (Top to Bottom) of the captured telemetry, isolating the malicious intrusion from native OS noise.
 
-| Field | Value |
-|---|---|
-| EventCode | 13 (Registry Value Set) |
-| Image | `C:\WINDOWS\system32\reg.exe` |
-| TargetObject | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Atomic Red Team` |
-| Details | `C:\Path\To\AtomicRedTeam.exe` |
+### 🔴 Log 1: The Culprit (Validated Attack)
 
-**Analyst Breakdown:** TRUE POSITIVE. This is the smoking gun. The attacker
-used reg.exe — a Living-off-the-Land binary — to write a new value into the
-Run key. The `Details` field reveals the exact path of the malware that will
-execute upon the next user logon.
+- **EventCode:** `13` (Registry Value Set)
+- **Image:** `C:\WINDOWS\system32\reg.exe`
+- **TargetObject:** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Atomic Red Team`
+- **Details:** `C:\Path\To\AtomicRedTeam.exe` (or similar payload path)
+- **Analyst Breakdown:** TRUE POSITIVE. This is the smoking gun. The attacker used a Living-off-the-Land (LotL) binary, `reg.exe`, to explicitly write a new value into the Run key. The `Details` field reveals the exact path of the malware that will be executed upon the next user logon.
 
----
+![Initial hunt query results showing 5 distinct logs](assets/registry_run_key_splunk.png)
 
-**🟢 Logs 2–5: The Haystack (False Positives / OS Noise)**
+### 🟢 Logs 2 - 5: The "Haystack" (False Positives / OS Noise)
 
-| Log | EventCode | Image | Analyst Verdict |
-|---|---|---|---|
-| Log 2 | 12 (Key Create) | msedge.exe | Microsoft Edge verifying its own auto-launch keys. Benign. |
-| Log 3 | 13 (Value Set) | sihost.exe | Windows Shell Infrastructure Host setting a UI notification flag. Benign OS function. |
-| Log 4 | 13 (Value Set) | msedge.exe | Edge writing its own persistence for background updates on logon. Benign. |
-| Log 5 | 12 (Key Create) | sihost.exe | Additional Shell Infrastructure background maintenance. Benign. |
+The subsequent logs represent standard Windows behavior reacting to, or operating alongside, the registry modification.
 
----
+- **Log 2 (Noise): * EventCode:** `12` (Registry Key Create/Delete)
+  - **Image:** `msedge.exe`
+  - **Analyst Breakdown:** Microsoft Edge verifying or managing its own legitimate auto-launch registry keys. Completely benign.
+- **Log 3 (Noise): * EventCode:** `13` (Registry Value Set)
+  - **Image:** `sihost.exe`
+  - **Details:** `DWORD (0x00000001)`
+  - **Analyst Breakdown:** The Windows Shell Infrastructure Host (`sihost.exe`) setting a background UI notification flag. Benign OS function.
+- **Log 4 (Noise): * EventCode:** `13` (Registry Value Set)
+  - **Image:** `msedge.exe`
+  - **Details:** `"...msedge.exe" --no-startup-window --win-session-start`
+  - **Analyst Breakdown:** Microsoft Edge writing its own persistence instructions to launch background updates silently when the user logs in.
+- **Log 5 (Noise): * EventCode:** `12` (Registry Key Create/Delete)
+  - **Image:** `sihost.exe`
+  - **Analyst Breakdown:** Additional Shell Infrastructure background maintenance.
 
-### Refined Detection Logic
+### Refined Detection Logic (Engineering the Alert)
 
-Writing an alert on any Run key modification generates constant noise from
-Edge, Teams, and sihost. The tuned query isolates the attacker by filtering
-to CLI tools — the binaries a threat actor actually uses to write registry
-values, versus the application frameworks that do it through Windows APIs.
+Writing an alert for any change to the `Run` key will flood the SOC with false positives from applications like Microsoft Edge, Teams, and Slack.
 
-**Tuned SPL:**
+To create a **High-Fidelity Alert**, the logic must filter out known-good paths and look for suspicious binaries (like command shells or registry editors) attempting to modify the key.
+
+**Tuned SPL Alert:**
 
 index=* sourcetype="sysmon" EventCode=13 "CurrentVersion\Run"
 (Image="\reg.exe" OR Image="\powershell.exe" OR Image="*\cmd.exe")
 | table _time, host, User, Image, TargetObject, Details
 
-![Registry Run Key detection in Splunk](assets/registry_run_key_splunk.png)
-
-**Key insight:** Targeting EventCode 13 specifically (Registry Value Set)
-eliminates the noise from EventCode 12 (Key Create/Delete) generated by Edge
-and sihost. The attacker has to *set* a value to pass the payload — that's
-the moment to catch them.
+*Note: This refined query explicitly targets EventCode 13 (because the attacker has to "Set" the value to pass the payload) and isolates it to CLI tools frequently abused by threat actors.*
 
 ---
 
-## Case B: Fileless Persistence via Obfuscated PowerShell (T1547.001 + T1027)
+## Case B: Fileless Persistence via Obfuscated PowerShell (T1547.001 & T1027)
 
 ### Executive Summary
 
-Advanced threat actors bypass file-based AV by injecting Base64-encoded
-PowerShell payloads directly into registry Run keys, masquerading as
-legitimate system services. No executable is written to disk — the payload
-lives entirely in the registry until it executes on logon.
+- **Primary Technique:** Boot or Logon Autostart Execution: Registry Run Keys (T1547.001)
+- **Secondary Technique:** Obfuscated Files or Information (T1027)
+- **Hypothesis:** Advanced threat actors will attempt to bypass file-based Antivirus by injecting Base64-encoded PowerShell payloads directly into registry run keys, masquerading as legitimate system services.
+- **Severity:** Critical (Combines system persistence with AV evasion).
 
-**Severity: Critical.** This technique combines persistence with AV evasion.
+### Attack Emulation: The "SystemUpdateSVC" Stager
 
----
+- **Objective:** Establish fileless persistence using a Living-off-the-Land (LotL) binary (`powershell.exe`) executing a memory-only payload upon user logon.
+- **Execution Method:** Used native PowerShell to modify the `HKCU` Run key without touching disk-based executables.
+- **Payload Injected:** ```powershell
+C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -WindowStyle Hidden -EncodedCommand UwB0AGEAcgB0AC0AUAByAG8AYwBlAHMAcwAgAGMAYQBsAGMALgBlAHgAZQA=
 
-### Attack Emulation — The "SystemUpdateSVC" Stager
+![PowerShell Set-ItemProperty command injecting Base64 payload into Run key](assets/fileless_powershell_injection.png)
 
-**Objective:** Establish fileless persistence using PowerShell executing a
-memory-only payload upon user logon.
+*(Note: The Base64 string decodes to `Start-Process calc.exe` for safe lab validation.)*
 
-**Payload injected:**
-```powershell
-powershell.exe -WindowStyle Hidden -EncodedCommand
-UwB0AGEAcgB0AC0AUAByAG8AYwBlAHMAcwAgAGMAYQBsAGMALgBlAHgAZQA=
-```
+### Telemetry Analysis (Sysmon Event ID 13)
 
-*(Base64 decodes to `Start-Process calc.exe` — safe lab validation payload)*
+Relying solely on Event ID 1 (Process Creation) may miss the persistence mechanism being established. Hunting Event ID 13 (Registry Value Set) reveals the exact moment the payload is staged.
 
-**Execution method:** PowerShell modifying HKCU Run key directly without
-touching disk-based executables:
+- **EventCode:** `13` (Registry Value Set)
+- **Image (The Actor):** `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+  - *Analyst Note:* Unlike standard installations which might use `reg.exe` or an MSI installer, the use of PowerShell to modify Run keys is highly suspicious.
+- **TargetObject (The Location):** `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SystemUpdateSVC`
+  - *Analyst Note:* The attacker intentionally named the key `SystemUpdateSVC` to blend in with legitimate OS administrative noise.
+- **Details (The Weapon):** `...powershell.exe -WindowStyle Hidden -EncodedCommand UwB0...`
+  - *Analyst Note:* TRUE POSITIVE. The presence of `WindowStyle Hidden` and `EncodedCommand` confirms malicious intent. No legitimate user or standard application updates via hidden Base64 strings in the HKCU hive.
 
-```powershell
-Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
--Name "SystemUpdateSVC" -Value "powershell.exe -WindowStyle Hidden
--EncodedCommand UwB0AGEAcgB0..."
-```
+### Detection Engineering Logic
 
----
+To detect this specific evasion technique without triggering false positives on normal registry activity, the SIEM query must target the command-line arguments within the registry `Details` field.
 
-### Telemetry Analysis — Sysmon EventCode 13
-
-Relying solely on EventCode 1 (Process Creation) misses the persistence
-mechanism being established. Hunting EventCode 13 (Registry Value Set)
-reveals the exact moment the payload is staged.
-
-| Field | Value | Analyst Note |
-|---|---|---|
-| EventCode | 13 (Registry Value Set) | The persistence being written |
-| Image (The Actor) | `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` | Unlike reg.exe, PowerShell modifying Run keys is highly suspicious |
-| TargetObject (The Location) | `HKCU\...\CurrentVersion\Run\SystemUpdateSVC` | Attacker named key to blend with legitimate OS admin noise |
-| Details (The Weapon) | `...powershell.exe -WindowStyle Hidden -EncodedCommand UwB0...` | TRUE POSITIVE. `-WindowStyle Hidden` + `-EncodedCommand` confirms malicious intent |
-
-**Key finding:** No legitimate user or standard application updates hidden
-Base64 strings via PowerShell into the HKCU hive. Any match is critical.
-
----
-
-### Optimized SPL Query
+**Optimized SPL Query:**
 
 index=* sourcetype="sysmon" EventCode=13 "CurrentVersion\Run"
-| search Details="-EncodedCommand" OR Details="*-enc " OR Details="-e *"
-| table _time, host, User, Image, TargetObject, Details
+| search Details="-EncodedCommand" OR Details="*-enc *" OR Details="*-e *"
+| table _time, host, Image, TargetObject, Details
 
-![Fileless persistence detection in Splunk](assets/fileless_powershell_run_key_splunk.png)
+![Splunk search showing fileless persistence detection firing on EncodedCommand payload](assets/fileless_powershell_run_key_splunk_1.png)
 
----
 
-## Field Reference Guide
-
-Understanding the three key Sysmon fields for registry-based detections:
-
-| Field | Question it Answers | Example from Lab | Why it Matters |
-|---|---|---|---|
-| Image | Who did this? | `reg.exe` / `powershell.exe` | First triage signal — benign apps vs CLI tools |
-| TargetObject | Where did they go? | `...\CurrentVersion\Run\Atomic Red Team` | Identifies the high-value registry target |
-| Details | What did they leave? | `C:\Path\To\AtomicRedTeam.exe` / Base64 payload | Where malicious intent lives — the actual payload |
+![Splunk search showing fileless persistence detection firing on EncodedCommand payload](assets/fileless_powershell_run_key_splunk.png)
 
 ---
 
-## Detection Engineering Notes
+## Image/Target Object/Details
 
-**Why two rules instead of one:**
-Case A and Case B have different detection logic, different severity levels,
-and would be tuned independently in production. Keeping them as separate
-Sigma rules allows granular alerting — a reg.exe write to a Run key is `high`,
-a PowerShell-encoded payload in a Run key is `critical` with no tuning
-exceptions.
+**1. Image (The "Who")**
+The Image is the full path to the executable file (process) that initiated the action. In a SOC, this is the first thing we look at to determine if the activity is "normal" or "malicious."
 
-**The false positive problem:**
-The Run key is one of the noisiest registry paths in Windows. Detection
-engineering here is less about finding the signal and more about eliminating
-the haystack. The tuning insight — filter to CLI tools on EventCode 13 only —
-is what separates a useful alert from an alert engineers learn to ignore.
+- **In your lab:** The Image was `C:\Windows\System32\reg.exe`.
 
----
+- **Why it matters:** If the Image is `msedge.exe` (Edge Browser), it's probably just an update. If the Image is `powershell.exe` or `cmd.exe` touching a sensitive area, your "threat hunter" Spidey-sense should tingle.
 
-## References
+**2. TargetObject (The "Where")**
+The TargetObject is the full path to the Registry Key or Registry Value that is being accessed, created, or modified. It tells you exactly which "folder" in the Windows brain is being poked.
 
-- [MITRE ATT&CK T1547.001](https://attack.mitre.org/techniques/T1547/001/)
-- [MITRE ATT&CK T1027](https://attack.mitre.org/techniques/T1027/)
-- [Atomic Red Team T1547.001](https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.001/T1547.001.md)
-- [Sysmon Event ID 13 - Registry Value Set](https://www.ultimatewindowssecurity.com/securitylog/encyclopedia/event.aspx?eventid=90013)
+- **In your lab:** The TargetObject was `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Atomic Red Team`.
+
+- **Why it matters:** There are thousands of registry keys, but only a few dozen are "High Value Targets" for hackers (like the Run keys for persistence or LSASS configurations).
+
+**3. Details (The "What")**
+The Details field is the most important for "High Fidelity" detection. It shows you the **actual data** that was written into that location.
+
+- **In your lab:** The Details were `C:\Path\To\AtomicRedTeam.exe`.
+
+- **Why it matters:** This is where the "Malicious Intent" lives. An attacker could name a registry key "Normal Windows Update" (TargetObject), but if the **Details** show it's launching `evil_script.ps1`, you've caught them red-handed.
+
+### Quick Reference Table
+
+| Field | Question it Answers | Example from your Lab |
+|---|---|---|
+| Image | Who did this? | `reg.exe` |
+| TargetObject | Where did they go? | `...\CurrentVersion\Run\Atomic Red Team` |
+| Details | What did they leave? | `C:\Path\To\AtomicRedTeam.exe` |
