@@ -25,13 +25,17 @@ A personal detection engineering repository containing Sigma-based detection rul
 | Technique | MITRE ID | Platform | Sigma Rule | Writeup | Status |
 |---|---|---|---|---|---|
 | LSASS Memory Dump via Comsvcs (LotL) | T1003.001 | Windows | [🔗](rules/windows/credential_access/lsass_memory_dump_comsvcs.yml) | [🔗](writeups/2026-03_lsass-memory-dump_T1003-001.md) | ✅ Lab Validated |
-| UAC Bypass via Fodhelper Registry Hijack | T1548.002 | Windows | [🔗](rules/windows/privilege_escalation/uac_bypass_fodhelper.yml) | Coming soon | ✅ Lab Validated |
-| Persistence via Registry Run Keys | T1547.001 | Windows | Coming soon | Coming soon | 🔄 In Progress |
+| UAC Bypass via Fodhelper Registry Hijack (Staging) | T1548.002 | Windows | [🔗](rules/windows/privilege_escalation/uac_bypass_fodhelper.yml) | [🔗](writeups/2026-03_uac-bypass-fodhelper_T1548-002.md) | ✅ Lab Validated |
+| UAC Bypass via Fodhelper Registry Hijack (Execution) | T1548.002 | Windows | [🔗](rules/windows/privilege_escalation/uac_bypass_fodhelper_execution.yml) | [🔗](writeups/2026-03_uac-bypass-fodhelper_T1548-002.md) | ✅ Lab Validated |
+| Suspicious Process Writing to Registry Run Key | T1547.001 | Windows | [🔗](rules/windows/persistence/registry_run_key_persistence.yml) | [🔗](writeups/2026-03_registry-run-keys-persistence_T1547-001.md) | ✅ Lab Validated |
+| Fileless Persistence via Encoded PowerShell in Run Key | T1547.001 / T1027 | Windows | [🔗](rules/windows/persistence/fileless_persistence_encoded_powershell_run_key.yml) | [🔗](writeups/2026-03_registry-run-keys-persistence_T1547-001.md) | ✅ Lab Validated |
 
 ---
 
 ## Repository Structure
+
 ```
+
 detection-lab/
 ├── rules/                  # Sigma detection rules
 │   ├── windows/
@@ -46,7 +50,7 @@ detection-lab/
 ├── writeups/               # Lab validation reports
 │   └── assets/             # Screenshots and evidence
 └── tests/
-    └── samples/            # Sample log events for rule testing
+└── samples/            # Sample log events for rule testing
 ```
 
 ---
