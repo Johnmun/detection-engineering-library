@@ -1,20 +1,31 @@
-title: Suspicious Registry Modification via Fodhelper UAC Bypass
+title: UAC Bypass via Fodhelper Registry Hijack (Staging)
 id: 5a8aeb4b-1463-42e7-9d6c-dc23bc01e66c
-status: experimental
-description: Detects registry staging for the fodhelper.exe UAC bypass technique (T1548.002).
+status: test
+description: >
+  Detects the registry staging phase of the Fodhelper UAC bypass technique.
+  Adversaries write a malicious command to HKCU\Software\Classes\ms-settings\
+  Shell\Open\command to hijack the execution flow of the auto-elevating
+  fodhelper.exe binary. NOTE: This registry path is excluded by default in
+  common Sysmon configurations (e.g. SwiftOnSecurity) — a targeted inclusion
+  rule for \Classes\ms-settings\ is required for visibility.
+  Validated in home lab via native PowerShell execution and Sysmon EventCode 13.
+references:
+  - https://attack.mitre.org/techniques/T1548/002/
+  - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.002/T1548.002.md
 author: Jonathan Munoz
-date: 2026/04/02
+date: 2026/03/30
 tags:
-    - attack.privilege_escalation
-    - attack.t1548.002
-    - attack.defense_evasion
+  - attack.privilege_escalation
+  - attack.t1548.002
+  - attack.defense_evasion
 logsource:
-    category: registry_set
-    product: windows
+  category: registry_set
+  product: windows
 detection:
-    selection:
-        TargetObject|contains: '\Software\Classes\ms-settings\shell\open\command'
-    condition: selection
+  selection:
+    TargetObject|contains: '\Software\Classes\ms-settings\Shell\Open\command'
+  condition: selection
 falsepositives:
-    - Highly unlikely. Native OS processes do not typically modify this user-level path.
+  - Highly unlikely. This registry path has no legitimate use case for
+    standard applications or OS processes.
 level: high

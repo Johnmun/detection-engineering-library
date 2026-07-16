@@ -1,0 +1,32 @@
+title: UAC Bypass via Fodhelper Registry Hijack (Execution/Detonation)
+id: d4e6b3c2-7f8a-4d5e-9b3c-e5f7a8901234
+status: test
+description: >
+  Detects the detonation phase of the Fodhelper UAC bypass — fodhelper.exe
+  spawning a command interpreter (cmd.exe, powershell.exe) as a child process.
+  fodhelper.exe is a background OS utility that should rarely, if ever, spawn
+  a command interpreter. This Parent/Child relationship is a high-confidence,
+  low-false-positive indicator of successful UAC bypass and privilege escalation
+  to High Integrity. Catches attackers even if the registry staging is cleaned up.
+references:
+  - https://attack.mitre.org/techniques/T1548/002/
+author: Jonathan Munoz
+date: 2026/03/30
+tags:
+  - attack.privilege_escalation
+  - attack.t1548.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    ParentImage|endswith: '\fodhelper.exe'
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+  condition: selection
+falsepositives:
+  - Virtually none. fodhelper.exe spawning a shell is not a standard
+    OS behavior under any legitimate circumstance.
+level: critical

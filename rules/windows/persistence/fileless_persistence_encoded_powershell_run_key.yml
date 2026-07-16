@@ -1,0 +1,39 @@
+title: Fileless Persistence via Encoded PowerShell Payload in Run Key
+id: c3f5a2b4-8d6e-4f3c-9a2b-d4e6f7890123
+status: test
+description: >
+  Detects PowerShell writing Base64-encoded or obfuscated payloads into
+  the HKCU CurrentVersion\Run registry key — a fileless persistence
+  technique that bypasses file-based AV by storing the malicious payload
+  directly in the registry. The presence of EncodedCommand, -enc, or -e
+  flags in the registry Details field confirms malicious intent.
+  Validated in home lab using a safe Base64 payload (Start-Process calc.exe)
+  via Sysmon EventCode 13 telemetry.
+references:
+  - https://attack.mitre.org/techniques/T1547/001/
+  - https://attack.mitre.org/techniques/T1027/
+  - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.001/T1547.001.md
+author: Jonathan Munoz
+date: 2026/03/29
+tags:
+  - attack.persistence
+  - attack.t1547.001
+  - attack.defense_evasion
+  - attack.t1027
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  selection:
+    EventCode: 13
+    TargetObject|contains: '\CurrentVersion\Run'
+    Details|contains|any:
+      - '-EncodedCommand'
+      - '-enc '
+      - '-e '
+  condition: selection
+falsepositives:
+  - Highly unlikely. Legitimate applications do not store encoded
+    PowerShell commands in Run keys. Any match should be treated
+    as critical and triaged immediately.
+level: critical
